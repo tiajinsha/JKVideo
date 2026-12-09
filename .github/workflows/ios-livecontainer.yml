@@ -21,6 +21,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Select Xcode 26.2
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
+          xcodebuild -version
       - name: Install dependencies
         run: npm ci
       - name: Generate iOS project
