@@ -21,6 +21,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import Video, { VideoRef } from "react-native-video";
+import { Image as ExpoImage } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import type {
@@ -30,7 +31,7 @@ import type {
   IVideoPlayer,
 } from "../services/types";
 import { buildDashMpdUri } from "../utils/dash";
-import { getVideoShot } from "../services/bilibili";
+import { getVideoShot, reportHistory } from "../services/bilibili";
 import DanmakuOverlay from "./DanmakuOverlay";
 import { useTheme } from "../utils/theme";
 import { usePlayProgressStore } from "../store/playProgressStore";
@@ -118,11 +119,35 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerRef, Props>(
 
     const [resolvedUrl, setResolvedUrl] = useState<string | undefined>();
     const isDash = !!playData?.dash;
-    // 封面挡片：用于盖住 <Video> 从挂载到 onLoad 出首帧之间的黑屏
-    // resolvedUrl 变化（新视频 / 换清晰度）时重新置 true，等下一次 onLoad 再撤
+    // 封面挡片：盖住 <Video> 从挂载到首帧绘制之间的黑屏。
+    // 关键：撤封面要等 onReadyForDisplay（首帧真正画出），不能用 onLoad
+    //（onLoad 仅代表元数据就绪，此时解码器还没出画面，过早撤封面会露黑）。
+    // resolvedUrl 变化（新视频 / 换清晰度）时重新置 true。
     const [coverVisible, setCoverVisible] = useState(true);
+    // 封面淡出动画值：首帧就绪后让封面 240ms 渐隐交叉到视频上，消除硬切的突兀感
+    const coverOpacity = useRef(new Animated.Value(1)).current;
+    // onReadyForDisplay 兜底：极少数机型/格式不触发该事件，超时强制撤封面
+    const coverFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // 本次加载是否需要 seek（续播 / 切清晰度）：需要则等 onSeek 完成再撤封面，
+    // 避免先露出 seek 前的首帧、再跳变到目标位置
+    const waitSeekHideRef = useRef(false);
+    // 淡出封面：动画结束后再卸载。供 onReadyForDisplay / onSeek / 兜底定时器复用
+    const hideCover = useCallback(() => {
+      Animated.timing(coverOpacity, {
+        toValue: 0,
+        duration: 240,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setCoverVisible(false);
+      });
+    }, [coverOpacity]);
     useEffect(() => {
+      // 新视频 / 换清晰度：重新盖上不透明封面
       setCoverVisible(true);
+      coverOpacity.setValue(1);
+      return () => {
+        if (coverFallbackRef.current) clearTimeout(coverFallbackRef.current);
+      };
     }, [resolvedUrl]);
 
     const [showControls, setShowControls] = useState(true);
@@ -153,6 +178,8 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerRef, Props>(
 
     // 续播：每 5s 持久化一次
     const lastSaveRef = useRef(0);
+    // B 站观看历史上报：每 15s 一次
+    const lastHistoryRef = useRef(0);
 
     useEffect(() => {
       // 排除初始挂载（prevQn 或 currentQn === 0）
@@ -493,6 +520,14 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerRef, Props>(
                   usePlayProgressStore.getState().save(bvid, ct, dur);
                 }
               }
+              // 上报 B 站观看历史（15s 节流，未登录时内部静默跳过）
+              if (bvid && cid && dur > 0) {
+                const nowH = Date.now();
+                if (nowH - lastHistoryRef.current > 15000) {
+                  lastHistoryRef.current = nowH;
+                  reportHistory(bvid, cid, ct);
+                }
+              }
               // 拖动进度条时跳过 UI 更新，避免与用户拖动冲突
               if (isSeekingRef.current) return;
               const now = Date.now();
@@ -503,8 +538,8 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerRef, Props>(
               setBuffered(buf);
             }}
             onLoad={() => {
-              // 首帧已就绪，撤掉 poster 挡片，让 <Video> 透出
-              setCoverVisible(false);
+              // 注意：此处不撤封面。onLoad 仅元数据就绪，首帧尚未绘制，
+              // 撤封面交给 onReadyForDisplay / onSeek，避免露出黑色视频表面。
               // 切清晰度后跳回原进度
               const pending = pendingSeekRef.current;
               let didSeek = false;
@@ -516,6 +551,8 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerRef, Props>(
                 videoRef.current?.seek(initialTime);
                 didSeek = true;
               }
+              // 需要 seek 时等 onSeek 再撤封面，否则等 onReadyForDisplay
+              waitSeekHideRef.current = didSeek;
               if (switching) {
                 setSwitching(false);
                 if (switchTimeoutRef.current) {
@@ -523,11 +560,25 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerRef, Props>(
                   switchTimeoutRef.current = null;
                 }
               }
+              // 兜底：onReadyForDisplay 偶发不触发，1s 后强制淡出封面
+              if (coverFallbackRef.current) clearTimeout(coverFallbackRef.current);
+              coverFallbackRef.current = setTimeout(hideCover, 1000);
               // seek 后部分播放器不自动恢复播放，需短暂 paused→false 触发 prop 变化
               // 仅在确实 seek 时执行；走 seekHackPaused（不污染图标显示态），避免播放/暂停图标闪烁
               if (didSeek && !forcePaused && !paused) {
                 setSeekHackPaused(true);
                 requestAnimationFrame(() => setSeekHackPaused(false));
+              }
+            }}
+            onReadyForDisplay={() => {
+              // 首帧已绘制。若本次加载需要 seek，留给 onSeek 撤封面（避免跳变前的画面闪现）
+              if (!waitSeekHideRef.current) hideCover();
+            }}
+            onSeek={() => {
+              // seek 完成、目标帧已就绪，此时淡出封面最干净
+              if (waitSeekHideRef.current) {
+                waitSeekHideRef.current = false;
+                hideCover();
               }
             }}
             onError={(e) => {
@@ -551,23 +602,33 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerRef, Props>(
           // 没拿到 resolvedUrl 之前用主题色 + 封面占位，避免页面背景 → 纯黑的撞色
           <View style={[styles.placeholder, { backgroundColor: theme.card }]}>
             {!!coverUrl && (
-              <Image
+              <ExpoImage
                 source={{ uri: coverUrl }}
                 style={StyleSheet.absoluteFill}
-                resizeMode="cover"
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={0}
               />
             )}
           </View>
         )}
 
-        {/* poster 挡片：<Video> 已挂载但首帧未到达时显示封面 */}
+        {/* poster 挡片：<Video> 已挂载但首帧未到达时显示封面。
+            用 expo-image 复用首页/父占位已缓存的同一张封面，避免重新解码闪屏；
+            外层 Animated.View 在首帧就绪后渐隐，交叉淡出到视频，消除硬切 */}
         {!!resolvedUrl && coverVisible && !!coverUrl && (
-          <Image
-            source={{ uri: coverUrl }}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
+          <Animated.View
+            style={[StyleSheet.absoluteFill, { opacity: coverOpacity }]}
             pointerEvents="none"
-          />
+          >
+            <ExpoImage
+              source={{ uri: coverUrl }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={0}
+            />
+          </Animated.View>
         )}
 
         {switching && (

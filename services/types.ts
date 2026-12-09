@@ -191,3 +191,62 @@ export interface HotSearchItem {
   show_name: string;
   icon?: string;
 }
+
+// ─── 关注动态 ────────────────────────────────────────────────────────────────
+
+export interface DynamicAuthor {
+  mid: number;
+  name: string;
+  face: string;
+  pub_time: string;
+  pub_ts: number;
+}
+
+export interface DynamicArchive {
+  bvid: string;
+  title: string;
+  cover: string;
+  desc: string;
+  duration_text: string;
+  stat: { play: string; danmaku: string };
+}
+
+export interface DynamicDrawItem {
+  src: string;
+  width: number;
+  height: number;
+}
+
+export interface DynamicOpus {
+  title?: string;
+  summary: { text: string };
+  pics?: { url: string; width: number; height: number }[];
+}
+
+export interface DynamicMajor {
+  type: string;
+  archive?: DynamicArchive;
+  draw?: { items: DynamicDrawItem[] };
+  opus?: DynamicOpus;
+  live_rcmd?: { content: string };
+}
+
+export interface DynamicStat {
+  comment: { count: number };
+  forward: { count: number };
+  like: { count: number; status: boolean };
+}
+
+export interface DynamicItem {
+  id_str: string;
+  type: string;
+  modules: {
+    module_author: DynamicAuthor;
+    module_dynamic: {
+      desc?: { text: string };
+      major?: DynamicMajor;
+    };
+    module_stat: DynamicStat;
+  };
+  orig?: DynamicItem;
+}

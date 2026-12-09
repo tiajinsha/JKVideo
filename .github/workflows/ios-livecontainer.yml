@@ -1,0 +1,55 @@
+name: Build iOS IPA for LiveContainer
+
+on:
+  push:
+    branches:
+      - 'ios-livecontainer/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 50
+    env:
+      SENTRY_DISABLE_AUTO_UPLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate iOS project
+        run: npx expo prebuild --platform ios --no-install
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install
+      - name: Build for iPhone
+        run: |
+          xcodebuild \
+            -workspace ios/JKVideo.xcworkspace \
+            -scheme JKVideo \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/jkvideo-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/jkvideo-ipa/Payload"
+          ditto "$RUNNER_TEMP/jkvideo-build/Build/Products/Release-iphoneos/JKVideo.app" \
+            "$RUNNER_TEMP/jkvideo-ipa/Payload/JKVideo.app"
+          cd "$RUNNER_TEMP/jkvideo-ipa"
+          /usr/bin/zip -qry JKVideo-LiveContainer.ipa Payload
+          unzip -tq JKVideo-LiveContainer.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JKVideo-LiveContainer
+          path: ${{ runner.temp }}/jkvideo-ipa/JKVideo-LiveContainer.ipa
+          if-no-files-found: error

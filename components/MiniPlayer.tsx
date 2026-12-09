@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, Image, StyleSheet, Animated } from 'react-native';
+import { View, Text, StyleSheet, Animated } from 'react-native';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,7 +33,7 @@ export function MiniPlayer() {
       style={[styles.container, { bottom: bottomOffset, transform: pan.getTranslateTransform() }]}
       {...panHandlers}
     >
-      <Image source={{ uri: proxyImageUrl(cover) }} style={styles.cover} />
+      <Image source={{ uri: proxyImageUrl(cover) }} style={styles.cover} contentFit="cover" cachePolicy="memory-disk" />
       <Text style={styles.title} numberOfLines={1}>{title}</Text>
       {/* 关闭按钮仅作视觉展示，点击逻辑由 hitClose 坐标判断处理 */}
       <View style={styles.closeBtn}>

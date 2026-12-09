@@ -5,15 +5,15 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Image,
   ActivityIndicator,
   Animated,
   ScrollView,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import QRCode from 'react-native-qrcode-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { DownloadTask } from '../store/downloadStore';
-import { startLanServer, stopLanServer, buildVideoUrl } from '../utils/lanServer';
+import { startLanServer, stopLanServer } from '../utils/lanServer';
 
 interface Props {
   visible: boolean;
@@ -23,7 +23,6 @@ interface Props {
 
 export function LanShareModal({ visible, task, onClose }: Props) {
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [qrImageLoaded, setQrImageLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const slideY = useRef(new Animated.Value(400)).current;
@@ -37,21 +36,23 @@ export function LanShareModal({ visible, task, onClose }: Props) {
   }, [visible]);
 
   useEffect(() => {
-    if (!visible || !task) return;
     setVideoUrl(null);
-    setQrImageLoaded(false);
+    setCopied(false);
+    setLoading(false);
+    if (!visible || !task?.localUri) return;
+
+    let closed = false;
     setLoading(true);
-    startLanServer()
-    .then((baseUrl) => {
-        setVideoUrl(buildVideoUrl(baseUrl, task.bvid, task.qn));
-      })
-      .catch(() => setVideoUrl(null))
-      .finally(() => setLoading(false));
+    startLanServer(task.localUri)
+      .then((url) => { if (!closed) setVideoUrl(url); })
+      .catch(() => { if (!closed) setVideoUrl(null); })
+      .finally(() => { if (!closed) setLoading(false); });
 
     return () => {
-      stopLanServer();
+      closed = true;
+      stopLanServer().catch((error) => console.warn('Failed to stop LAN sharing', error));
     };
-  }, [visible, task?.bvid, task?.qn]);
+  }, [visible, task?.localUri]);
 
   async function handleCopy() {
     if (!videoUrl) return;
@@ -60,17 +61,8 @@ export function LanShareModal({ visible, task, onClose }: Props) {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  function handleClose() {
-    stopLanServer();
-    onClose();
-  }
-
-  const qrSrc = videoUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?data=${encodeURIComponent(videoUrl)}&size=400x400`
-    : null;
-
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={handleClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View style={styles.overlay} pointerEvents="box-none" />
       <Animated.View style={[styles.sheetWrapper, { transform: [{ translateY: slideY }] }]}>
         <View style={styles.sheet}>
@@ -84,19 +76,10 @@ export function LanShareModal({ visible, task, onClose }: Props) {
 
           {loading ? (
             <ActivityIndicator size="large" color="#00AEEC" style={styles.loader} />
-          ) : qrSrc ? (
+          ) : videoUrl ? (
             <>
               <View style={styles.qrWrapper}>
-                <Image
-                  source={{ uri: qrSrc }}
-                  style={styles.qr}
-                  onLoad={() => setQrImageLoaded(true)}
-                />
-                {!qrImageLoaded && (
-                  <View style={styles.qrLoader}>
-                    <ActivityIndicator size="large" color="#00AEEC" />
-                  </View>
-                )}
+                <QRCode value={videoUrl} size={200} />
               </View>
 
               <TouchableOpacity style={styles.urlRow} onPress={handleCopy} activeOpacity={0.7}>
@@ -114,10 +97,10 @@ export function LanShareModal({ visible, task, onClose }: Props) {
               <Text style={styles.hint}>同一 WiFi 下，用浏览器扫码或输入链接即可播放</Text>
             </>
           ) : (
-            <Text style={styles.hint}>启动服务器失败，请确认已连接 WiFi12312</Text>
+            <Text style={styles.hint}>启动服务器失败，请确认已连接 WiFi</Text>
           )}
 
-          <TouchableOpacity style={styles.closeBtn} onPress={handleClose}>
+          <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
             <Text style={styles.closeTxt}>关闭</Text>
           </TouchableOpacity>
         </View>
@@ -148,13 +131,6 @@ const styles = StyleSheet.create({
   taskTitle: { fontSize: 13, color: '#666', marginBottom: 16, textAlign: 'center' },
   loader: { marginVertical: 40 },
   qrWrapper: { width: 200, height: 200, marginBottom: 16 },
-  qr: { width: 200, height: 200 },
-  qrLoader: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f4f4f4',
-  },
   urlRow: {
     flexDirection: 'row',
     alignItems: 'center',

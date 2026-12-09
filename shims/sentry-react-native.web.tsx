@@ -2,7 +2,8 @@
 import React from 'react';
 
 export const init = (_options?: unknown) => {};
-export const wrap = <T>(component: T): T => component;
+// 注意：.tsx 文件里 <T> 会被当成 JSX 标签解析，用 <T,> 显式消歧为泛型
+export const wrap = <T,>(component: T): T => component;
 export const captureException = (_error: unknown, _hint?: unknown) => '';
 export const captureMessage = (_message: string, _level?: unknown) => '';
 export const setUser = (_user: unknown) => {};

@@ -2,11 +2,11 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  Image,
   StyleSheet,
   Animated,
   Platform,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -59,7 +59,7 @@ export function LiveMiniPlayer() {
         style={[styles.container, { bottom: bottomOffset, transform: pan.getTranslateTransform() }]}
         {...panHandlers}
       >
-        <Image source={{ uri: proxyImageUrl(cover) }} style={styles.videoArea} />
+        <Image source={{ uri: proxyImageUrl(cover) }} style={styles.videoArea} contentFit="cover" cachePolicy="memory-disk" />
         <View style={styles.liveBadge} pointerEvents="none">
           <View style={styles.liveDot} />
           <Text style={styles.liveText}>LIVE</Text>

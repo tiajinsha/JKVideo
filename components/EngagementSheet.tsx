@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,9 @@ import {
   FlatList,
   ActivityIndicator,
   InteractionManager,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
   useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -18,6 +21,9 @@ import { useComments } from "../hooks/useComments";
 import { useTheme } from "../utils/theme";
 import { formatCount } from "../utils/format";
 import { useSheetTransition } from "../utils/useSheetTransition";
+import { addComment } from "../services/bilibili";
+import { useAuthStore } from "../store/authStore";
+import { toast } from "../utils/toast";
 import type { DanmakuItem } from "../services/types";
 
 export type EngagementTab = "comments" | "danmaku";
@@ -51,7 +57,12 @@ export function EngagementSheet({
 
   const [tab, setTab] = useState<EngagementTab>(initialTab);
   const [commentSort, setCommentSort] = useState<0 | 2>(2);
-  const { comments, loading, hasMore, load } = useComments(aid, commentSort);
+  const { comments, loading, hasMore, load, prepend } = useComments(aid, commentSort);
+
+  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+  const [inputText, setInputText] = useState("");
+  const [sending, setSending] = useState(false);
+  const inputRef = useRef<TextInput>(null);
 
   // 每次打开根据外部 initialTab 切到对应 Tab
   useEffect(() => {
@@ -64,6 +75,25 @@ export function EngagementSheet({
     const handle = InteractionManager.runAfterInteractions(() => load());
     return () => handle.cancel();
   }, [visible, aid, commentSort, tab, load]);
+
+  const handleSend = async () => {
+    if (!isLoggedIn) { toast("请先登录"); return; }
+    const msg = inputText.trim();
+    if (!msg) return;
+    if (sending) return;
+    setSending(true);
+    try {
+      const newComment = await addComment(aid, msg);
+      setInputText("");
+      prepend(newComment);
+      if (tab !== "comments") setTab("comments");
+    } catch (e: any) {
+      if (e?.message === "NO_CSRF") toast("请先登录");
+      else toast("发送失败，请稍后重试");
+    } finally {
+      setSending(false);
+    }
+  };
 
   if (!rendered) return null;
 
@@ -85,107 +115,143 @@ export function EngagementSheet({
           },
         ]}
       >
-        {/* Tab 栏 + 关闭按钮 */}
-        <View style={[styles.tabBar, { borderBottomColor: theme.modalBorder }]}>
-          {(["comments", "danmaku"] as EngagementTab[]).map((t) => {
-            const label =
-              t === "comments"
-                ? `评论${replyCount ? ` ${formatCount(replyCount)}` : ""}`
-                : `弹幕${danmakus.length ? ` ${formatCount(danmakus.length)}` : ""}`;
-            const active = tab === t;
-            return (
-              <TouchableOpacity
-                key={t}
-                style={styles.tabItem}
-                onPress={() => setTab(t)}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    { color: theme.modalTextSub },
-                    active && { color: theme.modalText, fontWeight: "700" },
-                  ]}
-                >
-                  {label}
-                </Text>
-                {active && <View style={styles.tabUnderline} />}
-              </TouchableOpacity>
-            );
-          })}
-          <View style={{ flex: 1 }} />
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={8}>
-            <Ionicons name="close" size={22} color={theme.modalTextSub} />
-          </TouchableOpacity>
-        </View>
-
-        {/* 评论 Tab */}
-        {tab === "comments" && (
-          <>
-            <View style={[styles.sortRow, { borderBottomColor: theme.modalBorder }]}>
-              {([2, 0] as const).map((sort) => (
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          keyboardVerticalOffset={0}
+        >
+          {/* Tab 栏 + 关闭按钮 */}
+          <View style={[styles.tabBar, { borderBottomColor: theme.modalBorder }]}>
+            {(["comments", "danmaku"] as EngagementTab[]).map((t) => {
+              const label =
+                t === "comments"
+                  ? `评论${replyCount ? ` ${formatCount(replyCount)}` : ""}`
+                  : `弹幕${danmakus.length ? ` ${formatCount(danmakus.length)}` : ""}`;
+              const active = tab === t;
+              return (
                 <TouchableOpacity
-                  key={sort}
-                  style={[
-                    styles.sortBtn,
-                    { backgroundColor: theme.inputBg },
-                    commentSort === sort && styles.sortBtnActive,
-                  ]}
-                  onPress={() => setCommentSort(sort)}
+                  key={t}
+                  style={styles.tabItem}
+                  onPress={() => setTab(t)}
+                  activeOpacity={0.7}
                 >
                   <Text
                     style={[
-                      styles.sortBtnTxt,
+                      styles.tabLabel,
                       { color: theme.modalTextSub },
-                      commentSort === sort && styles.sortBtnTxtActive,
+                      active && { color: theme.modalText, fontWeight: "700" },
                     ]}
                   >
-                    {sort === 2 ? "热门" : "最新"}
+                    {label}
                   </Text>
+                  {active && <View style={styles.tabUnderline} />}
                 </TouchableOpacity>
-              ))}
-            </View>
-            <FlatList
-              style={styles.list}
-              data={comments}
-              keyExtractor={(c) => String(c.rpid)}
-              renderItem={({ item }) => <CommentItem item={item} />}
-              onEndReached={() => {
-                if (hasMore && !loading) load();
-              }}
-              onEndReachedThreshold={0.3}
-              showsVerticalScrollIndicator={false}
-              ListFooterComponent={
-                loading ? (
-                  <ActivityIndicator style={styles.loader} color="#00AEEC" />
-                ) : !hasMore && comments.length > 0 ? (
-                  <Text style={[styles.emptyTxt, { color: theme.modalTextSub }]}>
-                    已加载全部评论
-                  </Text>
-                ) : null
-              }
-              ListEmptyComponent={
-                !loading ? (
-                  <Text style={[styles.emptyTxt, { color: theme.modalTextSub }]}>
-                    暂无评论
-                  </Text>
-                ) : null
-              }
-            />
-          </>
-        )}
+              );
+            })}
+            <View style={{ flex: 1 }} />
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+              <Ionicons name="close" size={22} color={theme.modalTextSub} />
+            </TouchableOpacity>
+          </View>
 
-        {/* 弹幕 Tab —— hideHeader=true 让弹幕列表填满，header 由本 Sheet 顶部 Tab 提供 */}
-        {tab === "danmaku" && (
-          <DanmakuList
-            danmakus={danmakus}
-            currentTime={currentTime}
-            visible
-            onToggle={() => {}}
-            hideHeader
-            style={styles.danmakuList}
-          />
-        )}
+          {/* 评论 Tab */}
+          {tab === "comments" && (
+            <>
+              <View style={[styles.sortRow, { borderBottomColor: theme.modalBorder }]}>
+                {([2, 0] as const).map((sort) => (
+                  <TouchableOpacity
+                    key={sort}
+                    style={[
+                      styles.sortBtn,
+                      { backgroundColor: theme.inputBg },
+                      commentSort === sort && styles.sortBtnActive,
+                    ]}
+                    onPress={() => setCommentSort(sort)}
+                  >
+                    <Text
+                      style={[
+                        styles.sortBtnTxt,
+                        { color: theme.modalTextSub },
+                        commentSort === sort && styles.sortBtnTxtActive,
+                      ]}
+                    >
+                      {sort === 2 ? "热门" : "最新"}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <FlatList
+                style={styles.list}
+                data={comments}
+                keyExtractor={(c) => String(c.rpid)}
+                renderItem={({ item }) => <CommentItem item={item} />}
+                onEndReached={() => {
+                  if (hasMore && !loading) load();
+                }}
+                onEndReachedThreshold={0.3}
+                showsVerticalScrollIndicator={false}
+                ListFooterComponent={
+                  loading ? (
+                    <ActivityIndicator style={styles.loader} color="#00AEEC" />
+                  ) : !hasMore && comments.length > 0 ? (
+                    <Text style={[styles.emptyTxt, { color: theme.modalTextSub }]}>
+                      已加载全部评论
+                    </Text>
+                  ) : null
+                }
+                ListEmptyComponent={
+                  !loading ? (
+                    <Text style={[styles.emptyTxt, { color: theme.modalTextSub }]}>
+                      暂无评论
+                    </Text>
+                  ) : null
+                }
+              />
+            </>
+          )}
+
+          {/* 弹幕 Tab —— hideHeader=true 让弹幕列表填满，header 由本 Sheet 顶部 Tab 提供 */}
+          {tab === "danmaku" && (
+            <DanmakuList
+              danmakus={danmakus}
+              currentTime={currentTime}
+              visible
+              onToggle={() => {}}
+              hideHeader
+              style={styles.danmakuList}
+            />
+          )}
+
+          {/* 评论输入栏（仅评论 Tab 显示） */}
+          {tab === "comments" && (
+            <View style={[styles.inputBar, { borderTopColor: theme.modalBorder, backgroundColor: theme.sheetBg }]}>
+              <TextInput
+                ref={inputRef}
+                style={[styles.input, { backgroundColor: theme.inputBg, color: theme.modalText }]}
+                placeholder={isLoggedIn ? "发一条友善的评论…" : "登录后发表评论"}
+                placeholderTextColor={theme.modalTextSub}
+                value={inputText}
+                onChangeText={setInputText}
+                multiline={false}
+                returnKeyType="send"
+                onSubmitEditing={handleSend}
+                maxLength={500}
+              />
+              <TouchableOpacity
+                style={[styles.sendBtn, { opacity: inputText.trim() && !sending ? 1 : 0.4 }]}
+                onPress={handleSend}
+                activeOpacity={0.85}
+                disabled={sending}
+              >
+                {sending ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="send" size={16} color="#fff" />
+                )}
+              </TouchableOpacity>
+            </View>
+          )}
+        </KeyboardAvoidingView>
       </Animated.View>
     </Modal>
   );
@@ -245,4 +311,27 @@ const styles = StyleSheet.create({
   loader: { marginVertical: 30 },
   emptyTxt: { textAlign: "center", padding: 30, fontSize: 13 },
   danmakuList: { flex: 1, borderTopWidth: 0 },
+  inputBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  input: {
+    flex: 1,
+    height: 36,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    fontSize: 14,
+  },
+  sendBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#00AEEC",
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

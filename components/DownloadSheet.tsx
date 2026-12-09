@@ -73,7 +73,7 @@ export function DownloadSheet({
           showsVerticalScrollIndicator={false}
         >
           {qualities.map((q) => {
-            const key = taskKey(bvid, q.qn);
+            const key = taskKey(bvid, cid, q.qn);
             const task = tasks[key];
             return (
               <View

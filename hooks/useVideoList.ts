@@ -32,7 +32,6 @@ export function useVideoList() {
   }, []);
 
   const refresh = useCallback(() => {
-    console.log('Refreshing video list');
     setRefreshing(true);
     load(true);
   }, [load]);

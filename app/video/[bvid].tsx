@@ -28,6 +28,7 @@ import { VideoActionRow } from "../../components/VideoActionRow";
 import { DescriptionSheet } from "../../components/DescriptionSheet";
 import { EngagementSheet, type EngagementTab } from "../../components/EngagementSheet";
 import { useFollow } from "../../hooks/useFollow";
+import { useVideoActions } from "../../hooks/useVideoActions";
 
 export default function VideoDetailScreen() {
   const { bvid } = useLocalSearchParams<{ bvid: string }>();
@@ -82,6 +83,10 @@ export default function VideoDetailScreen() {
   const { following, loading: followLoading, toggle: toggleFollow } = useFollow(
     video?.owner.mid,
   );
+
+  // 视频三连（点赞/投币/收藏）
+  const { liked, coined, favored, toggleLike, addCoin, toggleFav } =
+    useVideoActions(bvid as string, video?.aid);
 
   // Sheet 顶部对齐播放器底部：safe-area 顶 inset + 播放器高度（无 TopBar，返回按钮悬浮在播放器上）
   const insets = useSafeAreaInsets();
@@ -147,6 +152,9 @@ export default function VideoDetailScreen() {
           data={relatedVideos}
           keyExtractor={(item) => item.bvid}
           showsVerticalScrollIndicator={false}
+          windowSize={7}
+          maxToRenderPerBatch={6}
+          initialNumToRender={6}
           ListHeaderComponent={
             <>
               {/* 标题 + Meta 行（点击展开简介 Sheet） */}
@@ -180,6 +188,12 @@ export default function VideoDetailScreen() {
                   danmakuCount={danmakus.length || video.stat?.danmaku}
                   title={video.title}
                   shareUrl={shareUrl}
+                  liked={liked}
+                  coined={coined}
+                  favored={favored}
+                  onLike={toggleLike}
+                  onCoin={addCoin}
+                  onFav={toggleFav}
                   onDownload={() => setShowDownload(true)}
                   onComments={() => setEngagementTab("comments")}
                   onDanmaku={() => setEngagementTab("danmaku")}

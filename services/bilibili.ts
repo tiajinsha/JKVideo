@@ -2,7 +2,7 @@ import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import pako from 'pako';
-import type { VideoItem, Comment, PlayUrlResponse, QRCodeInfo, VideoShotData, DanmakuItem, LiveRoom, LiveRoomDetail, LiveAnchorInfo, LiveStreamInfo, SearchSuggestItem, HotSearchItem } from './types';
+import type { VideoItem, Comment, PlayUrlResponse, QRCodeInfo, VideoShotData, DanmakuItem, LiveRoom, LiveRoomDetail, LiveAnchorInfo, LiveStreamInfo, SearchSuggestItem, HotSearchItem, DynamicItem } from './types';
 import { signWbi } from '../utils/wbi';
 import { parseDanmakuXml } from '../utils/danmaku';
 import { getSecure, setSecure } from '../utils/secureStorage';
@@ -206,8 +206,10 @@ export async function getPlayUrlForDownload(
   bvid: string,
   cid: number,
   qn = 64,
+  signal?: AbortSignal,
 ): Promise<string> {
   const res = await api.get('/x/player/playurl', {
+    signal,
     params: { bvid, cid, qn, fnval: 0, platform: 'html5' },
   });
   if (res.data?.code !== 0) {
@@ -276,26 +278,24 @@ export async function getUserInfo(): Promise<{ face: string; uname: string; mid:
   return { face: face ?? '', uname: uname ?? '', mid: mid ?? 0 };
 }
 
+/** 获取评论列表（pilipala: GET /x/v2/reply，页码分页，sort=2 热评，sort=0 最新） */
 export async function getComments(
   aid: number,
-  cursor = '',
-  sort = 2,
-): Promise<{ replies: Comment[]; nextCursor: string; isEnd: boolean }> {
-  const mode = sort === 2 ? 3 : 2; // 3=hot, 2=time
-  const res = await api.get('/x/v2/reply/main', {
-    params: {
-      oid: aid,
-      type: 1,
-      mode,
-      plat: 1,
-      pagination_str: JSON.stringify({ offset: cursor }),
-    },
+  pn = 1,
+  sort: 0 | 2 = 2,
+): Promise<{ replies: Comment[]; total: number }> {
+  const res = await api.get('/x/v2/reply', {
+    params: { oid: aid, type: 1, pn, ps: 20, sort },
   });
   const data = res.data.data;
-  const replies = (data?.replies ?? []) as Comment[];
-  const nextCursor: string = data?.cursor?.next ?? '';
-  const isEnd: boolean = data?.cursor?.is_end ?? true;
-  return { replies, nextCursor, isEnd };
+  // 第一页把置顶评论（top_replies）插到最前面
+  const topReplies: Comment[] = pn === 1
+    ? ((data?.top_replies ?? []) as Comment[])
+    : [];
+  const pageReplies: Comment[] = (data?.replies ?? []) as Comment[];
+  const replies = [...topReplies, ...pageReplies];
+  const total: number = data?.page?.count ?? 0;
+  return { replies, total };
 }
 
 export async function getVideoShot(bvid: string, cid: number): Promise<VideoShotData | null> {
@@ -332,15 +332,14 @@ export async function pollQRCode(qrcode_key: string): Promise<{ code: number; co
       cookie = res.headers['x-sessdata'] as string | undefined;
       csrf = res.headers['x-bili-jct'] as string | undefined;
     } else {
-      const setCookie = res.headers['set-cookie'];
-      if (Array.isArray(setCookie)) {
-        for (const c of setCookie) {
-          const sessPart = c.split(';').find((p: string) => p.trim().startsWith('SESSDATA='));
-          if (sessPart) cookie = sessPart.trim().replace('SESSDATA=', '');
-          const jctPart = c.split(';').find((p: string) => p.trim().startsWith('bili_jct='));
-          if (jctPart) csrf = jctPart.trim().replace('bili_jct=', '');
-        }
-      }
+      // Native: React Native 不暴露 set-cookie 头；B 站把 cookie 放在 data.url 的 query 参数里
+      const loginUrl: string = res.data.data?.url ?? '';
+      const pick = (param: string) => {
+        const m = loginUrl.match(new RegExp(`[?&]${param}=([^&]+)`));
+        return m ? decodeURIComponent(m[1]) : undefined;
+      };
+      cookie = pick('SESSDATA');
+      csrf = pick('bili_jct');
     }
   }
   return { code, cookie, csrf };
@@ -379,6 +378,157 @@ export async function modifyRelation(mid: number, act: 1 | 2): Promise<void> {
   }
 }
 
+// ─── 视频三连：点赞 / 投币 / 收藏 ──────────────────────────────────────────────
+// 接口规则参照 pilipala（lib/http/video.dart）：
+//   点赞   POST /x/web-interface/archive/like        { bvid, like:1|2, csrf }
+//   投币   POST /x/web-interface/coin/add            { bvid, multiply, select_like, csrf }
+//   收藏   POST /x/v3/fav/resource/deal              { rid:aid, type:2, add_media_ids, del_media_ids, csrf }
+//   状态   GET  /x/web-interface/archive/has/like    { bvid } → data: 1 已赞
+//         GET  /x/web-interface/archive/coins        { bvid } → data.multiply 已投币数
+//         GET  /x/v2/fav/video/favoured              { aid }  → data.favoured
+//   收藏夹 GET  /x/v3/fav/folder/created/list-all     { up_mid, rid, type:2 } → list[].fav_state
+// 写操作均需 csrf（bili_jct）放进表单体（与 modifyRelation 同模式）。
+
+/** 查询当前用户对视频的点赞/投币/收藏状态。未登录或失败时按 false 返回。 */
+export async function getVideoRelation(
+  bvid: string,
+  aid: number,
+): Promise<{ liked: boolean; coined: boolean; coinCount: number; favored: boolean }> {
+  const safe = async (p: Promise<any>) => {
+    try { return await p; } catch { return null; }
+  };
+  const [likeRes, coinRes, favRes] = await Promise.all([
+    safe(api.get('/x/web-interface/archive/has/like', { params: { bvid } })),
+    safe(api.get('/x/web-interface/archive/coins', { params: { bvid } })),
+    safe(api.get('/x/v2/fav/video/favoured', { params: { aid } })),
+  ]);
+  const coinCount = coinRes?.data?.data?.multiply ?? 0;
+  return {
+    liked: (likeRes?.data?.data ?? 0) === 1,
+    coined: coinCount > 0,
+    coinCount,
+    favored: !!favRes?.data?.data?.favoured,
+  };
+}
+
+/** 点赞 / 取消点赞。like=true 点赞，false 取消。失败抛错（NO_CSRF 或 B 站 message）。 */
+export async function likeVideo(bvid: string, like: boolean): Promise<void> {
+  const biliJct = await getSecure('bili_jct');
+  if (!biliJct) throw new Error('NO_CSRF');
+  const body =
+    `bvid=${encodeURIComponent(bvid)}` +
+    `&like=${like ? 1 : 2}` +
+    `&csrf=${encodeURIComponent(biliJct)}`;
+  const res = await api.post('/x/web-interface/archive/like', body, {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  });
+  const code = res.data?.code;
+  // 65006 = 已经点赞过（重复点赞），视为成功
+  if (code !== 0 && code !== 65006) throw new Error(res.data?.message || `code=${code}`);
+}
+
+/** 投币。multiply 为投币数（1 或 2）。selectLike=true 时投币同时点赞。 */
+export async function coinVideo(bvid: string, multiply = 1, selectLike = false): Promise<void> {
+  const biliJct = await getSecure('bili_jct');
+  if (!biliJct) throw new Error('NO_CSRF');
+  const body =
+    `bvid=${encodeURIComponent(bvid)}` +
+    `&multiply=${multiply}` +
+    `&select_like=${selectLike ? 1 : 0}` +
+    `&csrf=${encodeURIComponent(biliJct)}`;
+  const res = await api.post('/x/web-interface/coin/add', body, {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  });
+  const code = res.data?.code;
+  if (code !== 0) throw new Error(res.data?.message || `code=${code}`);
+}
+
+/** 获取当前用户收藏夹列表，含该视频是否已在每个夹内（favState）。upMid 为当前登录用户 mid。 */
+export async function getFavFolders(
+  rid: number,
+  upMid: number,
+): Promise<{ id: number; title: string; favState: boolean }[]> {
+  const res = await api.get('/x/v3/fav/folder/created/list-all', {
+    params: { up_mid: upMid, rid, type: 2 },
+  });
+  const list: any[] = res.data?.data?.list ?? [];
+  return list.map((f) => ({ id: f.id, title: f.title, favState: f.fav_state === 1 }));
+}
+
+/**
+ * 上报播放进度到 B 站观看历史（pilipala: POST /x/click-interface/web/heartbeat）。
+ * 未登录（无 bili_jct）则静默跳过；上报失败不影响播放，吞掉错误。
+ */
+export async function reportHistory(bvid: string, cid: number, playedTime: number): Promise<void> {
+  const biliJct = await getSecure('bili_jct');
+  if (!biliJct) return;
+  const body =
+    `bvid=${encodeURIComponent(bvid)}` +
+    `&cid=${cid}` +
+    `&played_time=${Math.max(0, Math.floor(playedTime))}` +
+    `&csrf=${encodeURIComponent(biliJct)}`;
+  try {
+    await api.post('/x/click-interface/web/heartbeat', body, {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+  } catch {
+    /* 历史上报失败静默 */
+  }
+}
+
+/** 收藏 / 取消收藏。addIds、delIds 为收藏夹 media_id，逗号分隔，可为空串。 */
+export async function favVideo(aid: number, addIds: string, delIds: string): Promise<void> {
+  const biliJct = await getSecure('bili_jct');
+  if (!biliJct) throw new Error('NO_CSRF');
+  const body =
+    `rid=${aid}` +
+    `&type=2` +
+    `&add_media_ids=${encodeURIComponent(addIds)}` +
+    `&del_media_ids=${encodeURIComponent(delIds)}` +
+    `&csrf=${encodeURIComponent(biliJct)}`;
+  const res = await api.post('/x/v3/fav/resource/deal', body, {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  });
+  const code = res.data?.code;
+  if (code !== 0) throw new Error(res.data?.message || `code=${code}`);
+}
+
+
+/**
+ * 发表评论（pilipala: POST /x/v2/reply/add）。
+ * type=1 表示视频，oid = aid。root/parent 留空时为顶层评论，否则为回复。
+ */
+export async function addComment(
+  oid: number,
+  message: string,
+  root?: number,
+  parent?: number,
+): Promise<Comment> {
+  const biliJct = await getSecure('bili_jct');
+  if (!biliJct) throw new Error('NO_CSRF');
+  let body =
+    `type=1` +
+    `&oid=${oid}` +
+    `&message=${encodeURIComponent(message)}` +
+    `&root=${root || ''}` +
+    `&parent=${parent || ''}` +
+    `&csrf=${encodeURIComponent(biliJct)}`;
+  const res = await api.post('/x/v2/reply/add', body, {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  });
+  const code = res.data?.code;
+  if (code !== 0) throw new Error(res.data?.message || `code=${code}`);
+  // B站返回新评论数据在 data.reply
+  const r = res.data?.data?.reply;
+  return {
+    rpid: r?.rpid ?? Date.now(),
+    content: { message },
+    member: { uname: r?.member?.uname ?? '', avatar: r?.member?.avatar ?? '' },
+    like: 0,
+    ctime: Math.floor(Date.now() / 1000),
+    replies: null,
+  };
+}
 
 const LIVE_BASE = isWeb ? 'http://localhost:3001/bilibili-live' : 'https://api.live.bilibili.com';
 
@@ -626,6 +776,30 @@ export async function getSearchSuggest(term: string): Promise<SearchSuggestItem[
   } catch {
     return [];
   }
+}
+
+/**
+ * 获取关注动态流（pilipala: GET /x/polymer/web-dynamic/v1/feed/all）。
+ * offset 为空时拉第一页，否则拉下一页。需要登录（SESSDATA）。
+ */
+export async function getDynamicFeed(
+  offset = '',
+): Promise<{ items: DynamicItem[]; offset: string; hasMore: boolean }> {
+  const res = await api.get('/x/polymer/web-dynamic/v1/feed/all', {
+    params: {
+      type: 'all',
+      timezone_offset: '-480',
+      features: 'itemOpusStyle',
+      offset: offset || undefined,
+    },
+  });
+  const data = res.data?.data;
+  const items: DynamicItem[] = data?.items ?? [];
+  return {
+    items,
+    offset: data?.offset ?? '',
+    hasMore: data?.has_more ?? false,
+  };
 }
 
 export async function getHotSearch(): Promise<HotSearchItem[]> {

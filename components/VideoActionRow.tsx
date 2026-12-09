@@ -26,6 +26,13 @@ interface Props {
   title?: string;
   /** 分享时附带的链接（一般是 https://www.bilibili.com/video/BVxxx）。 */
   shareUrl?: string;
+  /** 三连状态（来自 useVideoActions）。 */
+  liked?: boolean;
+  coined?: boolean;
+  favored?: boolean;
+  onLike?: () => void;
+  onCoin?: () => void;
+  onFav?: () => void;
   onDownload: () => void;
   onComments: () => void;
   onDanmaku: () => void;
@@ -36,6 +43,12 @@ export const VideoActionRow = React.memo(function VideoActionRow({
   danmakuCount,
   title,
   shareUrl,
+  liked,
+  coined,
+  favored,
+  onLike,
+  onCoin,
+  onFav,
   onDownload,
   onComments,
   onDanmaku,
@@ -63,20 +76,27 @@ export const VideoActionRow = React.memo(function VideoActionRow({
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.row}
     >
-      {/* <Btn
-        icon="thumbs-up-outline"
+      <Btn
+        icon={liked ? "thumbs-up" : "thumbs-up-outline"}
         label={stat?.like ? formatCount(stat.like) : "点赞"}
-        onPress={() => toast("暂未实现")}
-        color={theme.text}
-        bg={theme.inputBg}
-      /> */}
-      {/* <Btn
-        icon="thumbs-down-outline"
-        label="不喜欢"
-        onPress={() => toast("暂未实现")}
-        color={theme.text}
-        bg={theme.inputBg}
-      /> */}
+        onPress={onLike ?? (() => toast("暂未实现"))}
+        color={liked ? "#00AEEC" : theme.text}
+        bg={liked ? "#00AEEC22" : theme.inputBg}
+      />
+      <Btn
+        icon="logo-bitcoin"
+        label={stat?.coin ? formatCount(stat.coin) : "投币"}
+        onPress={onCoin ?? (() => toast("暂未实现"))}
+        color={coined ? "#00AEEC" : theme.text}
+        bg={coined ? "#00AEEC22" : theme.inputBg}
+      />
+      <Btn
+        icon={favored ? "star" : "star-outline"}
+        label={stat?.favorite ? formatCount(stat.favorite) : "收藏"}
+        onPress={onFav ?? (() => toast("暂未实现"))}
+        color={favored ? "#FFB133" : theme.text}
+        bg={favored ? "#FFB13322" : theme.inputBg}
+      />
       <Btn
         icon="chatbubble-outline"
         label={stat?.reply ? formatCount(stat.reply) : "评论"}
@@ -91,13 +111,6 @@ export const VideoActionRow = React.memo(function VideoActionRow({
         color={theme.text}
         bg={theme.inputBg}
       />
-      {/* <Btn
-        icon="logo-bitcoin"
-        label={stat?.coin ? formatCount(stat.coin) : "投币"}
-        onPress={() => toast("暂未实现")}
-        color={theme.text}
-        bg={theme.inputBg}
-      /> */}
       <Btn
         icon="cloud-download-outline"
         label="下载"
@@ -109,13 +122,6 @@ export const VideoActionRow = React.memo(function VideoActionRow({
         icon="arrow-redo-outline"
         label="分享"
         onPress={handleShare}
-        color={theme.text}
-        bg={theme.inputBg}
-      />
-      <Btn
-        icon="star-outline"
-        label={stat?.favorite ? formatCount(stat.favorite) : "收藏"}
-        onPress={() => toast("暂未实现")}
         color={theme.text}
         bg={theme.inputBg}
       />

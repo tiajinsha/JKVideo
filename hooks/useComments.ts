@@ -2,23 +2,26 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { getComments } from '../services/bilibili';
 import type { Comment } from '../services/types';
 
-export function useComments(aid: number, sort: number) {
+const PS = 20;
+
+export function useComments(aid: number, sort: 0 | 2) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(false);
   const [hasMore, setHasMore] = useState(true);
 
   const loadingRef = useRef(false);
   const hasMoreRef = useRef(true);
+  const pnRef = useRef(1);
   const sortRef = useRef(sort);
   const aidRef = useRef(aid);
-  const cursorRef = useRef(''); // empty = first page
 
   aidRef.current = aid;
 
+  // sort 切换时重置
   useEffect(() => {
     if (sortRef.current === sort) return;
     sortRef.current = sort;
-    cursorRef.current = '';
+    pnRef.current = 1;
     hasMoreRef.current = true;
     setComments([]);
     setHasMore(true);
@@ -29,11 +32,11 @@ export function useComments(aid: number, sort: number) {
     loadingRef.current = true;
     setLoading(true);
     try {
-      const isFirstPage = cursorRef.current === '';
-      const { replies, nextCursor, isEnd } = await getComments(aidRef.current, cursorRef.current, sortRef.current);
-      cursorRef.current = nextCursor;
-      setComments(prev => isFirstPage ? replies : [...prev, ...replies]);
-      if (isEnd || replies.length === 0) {
+      const pn = pnRef.current;
+      const { replies, total } = await getComments(aidRef.current, pn, sortRef.current);
+      pnRef.current = pn + 1;
+      setComments(prev => pn === 1 ? replies : [...prev, ...replies]);
+      if (replies.length < PS || (pn * PS) >= total) {
         hasMoreRef.current = false;
         setHasMore(false);
       }
@@ -45,5 +48,9 @@ export function useComments(aid: number, sort: number) {
     }
   }, []);
 
-  return { comments, loading, hasMore, load };
+  const prepend = useCallback((comment: Comment) => {
+    setComments(prev => [comment, ...prev]);
+  }, []);
+
+  return { comments, loading, hasMore, load, prepend };
 }

@@ -13,7 +13,8 @@
       "backgroundColor": "#00AEEC"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tiajinsha.jkvideo"
     },
     "android": {
       "adaptiveIcon": {

@@ -25,6 +25,7 @@ interface DownloadStore {
 }
 
 const STORAGE_KEY = 'download_tasks';
+let loadingTasks: Promise<void> | undefined;
 
 export const useDownloadStore = create<DownloadStore>((set, get) => ({
   tasks: {},
@@ -59,28 +60,31 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     });
   },
 
-  loadFromStorage: async () => {
+  loadFromStorage: () => {
     // 已加载过则跳过，防止重复调用覆盖正在进行的下载状态
-    if (get().hasLoaded) return;
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved: Record<string, DownloadTask> = JSON.parse(raw);
-        // 重启后 downloading 任务无法续传，标记为 error
-        Object.keys(saved).forEach((k) => {
-          if (saved[k].status === 'downloading') {
-            saved[k].status = 'error';
-            saved[k].error = '下载被中断，请重试';
-            saved[k].progress = 0;
-          }
-        });
-        set({ tasks: saved, hasLoaded: true });
-      } else {
+    if (get().hasLoaded) return Promise.resolve();
+    loadingTasks ??= (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const saved: Record<string, DownloadTask> = JSON.parse(raw);
+          // 重启后 downloading 任务无法续传，标记为 error
+          Object.keys(saved).forEach((k) => {
+            if (saved[k].status === 'downloading') {
+              saved[k].status = 'error';
+              saved[k].error = '下载被中断，请重试';
+              saved[k].progress = 0;
+            }
+          });
+          set({ tasks: saved, hasLoaded: true });
+        } else {
+          set({ hasLoaded: true });
+        }
+      } catch {
         set({ hasLoaded: true });
       }
-    } catch {
-      set({ hasLoaded: true });
-    }
+    })();
+    return loadingTasks;
   },
 }));
 

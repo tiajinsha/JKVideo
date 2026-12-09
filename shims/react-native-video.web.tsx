@@ -12,7 +12,8 @@ interface VideoProps {
   onProgress?: (data: unknown) => void;
   onEnd?: () => void;
   resizeMode?: string;
-  [key: string]: unknown;
+  // 允许调用方传入 react-native-video 的其它 props（web 不处理，类型上放行）
+  [key: string]: any;
 }
 
 const Video = React.forwardRef<HTMLVideoElement, VideoProps>(

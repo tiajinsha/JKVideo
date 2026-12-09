@@ -159,6 +159,8 @@ export default function CreatorScreen() {
         onEndReachedThreshold={0.3}
         windowSize={7}
         maxToRenderPerBatch={6}
+        initialNumToRender={8}
+        removeClippedSubviews
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { y: scrollY } } }],
           { useNativeDriver: true },

@@ -67,12 +67,6 @@ function formatTimestamp(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-function formatLiveTime(timeline?: string): string {
-  if (!timeline) return "";
-  const parts = timeline.split(" ");
-  return parts[1]?.slice(0, 5) ?? ""; // "HH:MM"
-}
-
 export default function DanmakuList({
   danmakus,
   currentTime,
@@ -232,20 +226,13 @@ export default function DanmakuList({
     isAtBottomRef.current = true;
   }, []);
 
-  // ─── Live mode render (B站-style chat) ─────────────────────────────────────
+  // ─── Live mode render（B站直播间气泡：勋章 + 彩色用户名 + 内容，圆角气泡） ──────
   const renderLiveItem = useCallback(
     ({ item }: { item: DisplayedDanmaku }) => {
       const guard = item.guardLevel ? GUARD_LABELS[item.guardLevel] : null;
-      const timeStr = formatLiveTime(item.timeline);
       return (
-        <Animated.View
-          style={[
-            liveStyles.row,
-            { opacity: item._fadeAnim, borderBottomColor: theme.border },
-          ]}
-        >
-          {timeStr ? <Text style={liveStyles.time}>{timeStr}</Text> : null}
-          <View style={liveStyles.msgBody}>
+        <Animated.View style={[liveStyles.bubbleWrap, { opacity: item._fadeAnim }]}>
+          <View style={[liveStyles.bubble, { backgroundColor: theme.inputBg }]}>
             {guard && (
               <View
                 style={[liveStyles.guardTag, { backgroundColor: guard.color }]}
@@ -260,24 +247,21 @@ export default function DanmakuList({
                 <Text style={liveStyles.guardTagText}>房管</Text>
               </View>
             )}
-            {item.medalLevel != null && item.medalName && (
-              <View style={liveStyles.medalTag}>
-                <Text style={liveStyles.medalName}>{item.medalName}</Text>
+            {item.medalLevel != null && item.medalName ? (
+              <View style={liveStyles.medal}>
+                <Text style={liveStyles.medalName} numberOfLines={1}>
+                  {item.medalName}
+                </Text>
                 <View style={liveStyles.medalLvBox}>
-                  <Text style={[liveStyles.medalLv, { color: theme.text }]}>
-                    {item.medalLevel}
-                  </Text>
+                  <Text style={liveStyles.medalLv}>{item.medalLevel}</Text>
                 </View>
               </View>
-            )}
+            ) : null}
             <Text style={liveStyles.uname} numberOfLines={1}>
               {item.uname ?? "匿名"}
             </Text>
             <Text style={liveStyles.colon}>：</Text>
-            <Text
-              style={[liveStyles.text, { color: theme.text }]}
-              numberOfLines={2}
-            >
+            <Text style={[liveStyles.text, { color: theme.text }]}>
               {item.text}
             </Text>
           </View>
@@ -461,34 +445,29 @@ const styles = StyleSheet.create({
   },
 });
 
-// ─── Live mode styles (B站-style chat) ────────────────────────────────────────
+// ─── Live mode styles（B站直播间气泡） ─────────────────────────────────────────
 const liveStyles = StyleSheet.create({
   list: {
     flex: 1,
-    backgroundColor: "#f9f9fb",
   },
   listContent: {
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  row: {
-    flexDirection: "row",
+  // 每条占一行，气泡左对齐、按内容宽度撑开
+  bubbleWrap: {
+    marginVertical: 3,
     alignItems: "flex-start",
-    justifyContent: "space-between",
-    paddingVertical: 5,
   },
-  time: {
-    fontSize: 10,
-    color: "#c0c0c0",
-    width: 34,
-    marginTop: 2,
-    flexShrink: 0,
-  },
-  msgBody: {
-    flex: 1,
+  bubble: {
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   guardTag: {
     borderRadius: 3,
@@ -501,45 +480,47 @@ const liveStyles = StyleSheet.create({
     fontSize: 9,
     fontWeight: "700",
   },
-  medalTag: {
+  // 粉丝勋章：左侧粉色名称块 + 右侧浅色等级块
+  medal: {
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 3,
-    borderWidth: 1,
-    borderColor: "#e891ab",
     overflow: "hidden",
-    marginRight: 4,
-    height: 16,
+    marginRight: 5,
+    height: 15,
   },
   medalName: {
     fontSize: 9,
-    color: "#e891ab",
-    paddingHorizontal: 3,
+    color: "#fff",
+    backgroundColor: "#FB7299",
+    paddingHorizontal: 4,
+    lineHeight: 15,
+    maxWidth: 64,
   },
   medalLvBox: {
-    paddingHorizontal: 3,
+    backgroundColor: "#fde6ee",
+    paddingHorizontal: 4,
     height: "100%",
     justifyContent: "center",
   },
   medalLv: {
     fontSize: 9,
-    color: "#fff",
+    color: "#FB7299",
     fontWeight: "700",
   },
   uname: {
-    fontSize: 12,
-    color: "#666",
-    fontWeight: "500",
-    maxWidth: 90,
+    fontSize: 13,
+    color: "#23ade5",
+    fontWeight: "600",
+    maxWidth: 120,
   },
   colon: {
-    fontSize: 12,
-    color: "#666",
+    fontSize: 13,
+    color: "#23ade5",
   },
   text: {
     fontSize: 13,
-    color: "#212121",
-    lineHeight: 18,
+    lineHeight: 19,
     flexShrink: 1,
   },
 });

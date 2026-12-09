@@ -245,6 +245,10 @@ export default function SearchScreen() {
           contentContainerStyle={styles.listContent}
           onEndReached={loadMore}
           onEndReachedThreshold={0.5}
+          windowSize={7}
+          maxToRenderPerBatch={6}
+          initialNumToRender={8}
+          removeClippedSubviews
           ListHeaderComponent={<ListHeaderComponent />}
           ListEmptyComponent={<ListEmptyComponent />}
           ListFooterComponent={

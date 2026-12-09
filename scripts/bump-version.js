@@ -17,6 +17,7 @@ const newVersionCode = parts[0] * 10000 + parts[1] * 100 + parts[2];
 
 // Update app.json
 appJson.expo.version = newVersion;
+appJson.expo.android.versionCode = newVersionCode;
 fs.writeFileSync(appJsonPath, JSON.stringify(appJson, null, 2) + '\n');
 
 // Update package.json

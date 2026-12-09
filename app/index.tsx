@@ -12,12 +12,12 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Animated,
-  Image,
   RefreshControl,
   ViewToken,
   FlatList,
   ScrollView,
 } from "react-native";
+import { Image } from "expo-image";
 import PagerView from "react-native-pager-view";
 import {
   SafeAreaView,
@@ -39,9 +39,11 @@ import {
 } from "../utils/videoRows";
 import { BigVideoCard } from "../components/BigVideoCard";
 import { FollowedLiveStrip } from "../components/FollowedLiveStrip";
+import { DynamicCard } from "../components/DynamicCard";
 import { useTheme } from "../utils/theme";
 import { useVisibleBigKeyStore } from "../store/visibleBigKeyStore";
-import type { LiveRoom } from "../services/types";
+import { useDynamicFeed } from "../hooks/useDynamicFeed";
+import type { LiveRoom, DynamicItem } from "../services/types";
 
 const HEADER_H = 44;
 const TAB_H = 38;
@@ -49,11 +51,12 @@ const NAV_H = HEADER_H + TAB_H;
 
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 50 };
 
-type TabKey = "hot" | "live";
+type TabKey = "hot" | "live" | "follow";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "hot", label: "热门" },
   { key: "live", label: "直播" },
+  { key: "follow", label: "关注" },
 ];
 
 const LIVE_AREAS = [
@@ -82,6 +85,14 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<TabKey>("hot");
   const [liveAreaId, setLiveAreaId] = useState(0);
+  const {
+    items: dynamicItems,
+    loading: dynamicLoading,
+    refreshing: dynamicRefreshing,
+    hasMore: dynamicHasMore,
+    load: dynamicLoad,
+    refresh: dynamicRefresh,
+  } = useDynamicFeed();
 
   const theme = useTheme();
   const rows = useMemo(() => toListRows(pages), [pages]);
@@ -89,6 +100,7 @@ export default function HomeScreen() {
 
   const hotListRef = useRef<FlatList>(null);
   const liveListRef = useRef<FlatList>(null);
+  const followListRef = useRef<FlatList>(null);
 
   const onViewableItemsChangedRef = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
@@ -106,6 +118,7 @@ export default function HomeScreen() {
 
   const headerOffset = useRef(new Animated.Value(0)).current; // 0 = 显示，HEADER_H = 隐藏
   const liveHeaderOffset = useRef(new Animated.Value(0)).current;
+  const followHeaderOffset = useRef(new Animated.Value(0)).current;
 
   const headerTranslate = headerOffset.interpolate({
     inputRange: [0, HEADER_H],
@@ -128,9 +141,20 @@ export default function HomeScreen() {
     outputRange: [1, 1, 0],
     extrapolate: "clamp",
   });
+  const followHeaderTranslate = followHeaderOffset.interpolate({
+    inputRange: [0, HEADER_H],
+    outputRange: [0, -HEADER_H],
+    extrapolate: "clamp",
+  });
+  const followHeaderOpacity = followHeaderOffset.interpolate({
+    inputRange: [0, HEADER_H * 0.6, HEADER_H],
+    outputRange: [1, 1, 0],
+    extrapolate: "clamp",
+  });
 
   const hotScrollState = useRef({ lastY: 0, acc: 0, dir: 0, hidden: false }).current;
   const liveScrollState = useRef({ lastY: 0, acc: 0, dir: 0, hidden: false }).current;
+  const followScrollState = useRef({ lastY: 0, acc: 0, dir: 0, hidden: false }).current;
 
   const animateHeader = useCallback(
     (offset: Animated.Value, hide: boolean) => {
@@ -204,39 +228,51 @@ export default function HomeScreen() {
     [updateHeaderForScroll],
   );
 
+  const onFollowScroll = useCallback(
+    (e: any) =>
+      updateHeaderForScroll(
+        e.nativeEvent.contentOffset.y,
+        followScrollState,
+        followHeaderOffset,
+      ),
+    [updateHeaderForScroll],
+  );
+
+  const PAGE_INDEX: Record<TabKey, number> = { hot: 0, live: 1, follow: 2 };
+  const INDEX_TAB: TabKey[] = ["hot", "live", "follow"];
+
   const handleTabPress = useCallback(
     (key: TabKey) => {
       if (key === activeTab) {
-        // 点击已激活的 tab：滚动到顶部并刷新
         if (key === "hot") {
           hotListRef.current?.scrollToOffset({ offset: 0, animated: true });
           refresh();
-        } else {
+        } else if (key === "live") {
           liveListRef.current?.scrollToOffset({ offset: 0, animated: true });
           liveRefresh(liveAreaId);
+        } else {
+          followListRef.current?.scrollToOffset({ offset: 0, animated: true });
+          dynamicRefresh();
         }
         return;
       }
-      // 切换 tab
-      pagerRef.current?.setPage(key === "hot" ? 0 : 1);
+      pagerRef.current?.setPage(PAGE_INDEX[key]);
       setActiveTab(key);
-      if (key === "live" && rooms.length === 0) {
-        liveLoad(true, liveAreaId);
-      }
+      if (key === "live" && rooms.length === 0) liveLoad(true, liveAreaId);
+      if (key === "follow" && dynamicItems.length === 0 && isLoggedIn) dynamicLoad();
     },
-    [activeTab, rooms.length, liveAreaId],
+    [activeTab, rooms.length, liveAreaId, dynamicItems.length, isLoggedIn],
   );
 
   const onPageSelected = useCallback(
     (e: any) => {
-      const key: TabKey = e.nativeEvent.position === 0 ? "hot" : "live";
+      const key = INDEX_TAB[e.nativeEvent.position] ?? "hot";
       if (key === activeTab) return;
       setActiveTab(key);
-      if (key === "live" && rooms.length === 0) {
-        liveLoad(true, liveAreaId);
-      }
+      if (key === "live" && rooms.length === 0) liveLoad(true, liveAreaId);
+      if (key === "follow" && dynamicItems.length === 0 && isLoggedIn) dynamicLoad();
     },
-    [activeTab, rooms.length, liveAreaId],
+    [activeTab, rooms.length, liveAreaId, dynamicItems.length, isLoggedIn],
   );
 
   const handleLiveAreaPress = useCallback(
@@ -311,9 +347,13 @@ export default function HomeScreen() {
   }, [rooms]);
 
   const currentHeaderTranslate =
-    activeTab === "hot" ? headerTranslate : liveHeaderTranslate;
+    activeTab === "hot" ? headerTranslate
+    : activeTab === "live" ? liveHeaderTranslate
+    : followHeaderTranslate;
   const currentHeaderOpacity =
-    activeTab === "hot" ? headerOpacity : liveHeaderOpacity;
+    activeTab === "hot" ? headerOpacity
+    : activeTab === "live" ? liveHeaderOpacity
+    : followHeaderOpacity;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={["left", "right"]}>
@@ -363,6 +403,65 @@ export default function HomeScreen() {
             maxToRenderPerBatch={6}
             removeClippedSubviews={true}
           />
+        </View>
+
+        {/* 关注动态 */}
+        <View key="follow" collapsable={false}>
+          {!isLoggedIn ? (
+            <View style={[styles.loginPrompt, { paddingTop: insets.top + NAV_H + 40 }]}>
+              <Ionicons name="people-outline" size={52} color="#ccc" />
+              <Text style={styles.loginPromptTxt}>登录后查看关注的 UP 主动态</Text>
+              <TouchableOpacity
+                style={styles.loginBtn}
+                onPress={() => setShowLogin(true)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.loginBtnTxt}>立即登录</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <Animated.FlatList
+              ref={followListRef as any}
+              style={styles.listContainer}
+              data={dynamicItems}
+              keyExtractor={(item: DynamicItem) => item.id_str}
+              contentContainerStyle={{
+                paddingTop: insets.top + NAV_H + 6,
+                paddingBottom: insets.bottom + 16,
+              }}
+              renderItem={({ item }: { item: DynamicItem }) => <DynamicCard item={item} />}
+              refreshControl={
+                <RefreshControl
+                  refreshing={dynamicRefreshing}
+                  onRefresh={dynamicRefresh}
+                  progressViewOffset={insets.top + NAV_H}
+                />
+              }
+              onEndReached={() => { if (dynamicHasMore && !dynamicLoading) dynamicLoad(); }}
+              onEndReachedThreshold={0.5}
+              ListFooterComponent={
+                <View style={styles.footer}>
+                  {dynamicLoading && <ActivityIndicator color="#00AEEC" />}
+                  {!dynamicHasMore && dynamicItems.length > 0 && (
+                    <Text style={styles.footerText}>已加载全部动态</Text>
+                  )}
+                </View>
+              }
+              ListEmptyComponent={
+                !dynamicLoading ? (
+                  <View style={[styles.loginPrompt, { paddingTop: 60 }]}>
+                    <Ionicons name="newspaper-outline" size={48} color="#ccc" />
+                    <Text style={styles.loginPromptTxt}>暂无动态，快去关注一些 UP 主吧</Text>
+                  </View>
+                ) : null
+              }
+              onScroll={onFollowScroll}
+              scrollEventThrottle={16}
+              windowSize={7}
+              maxToRenderPerBatch={6}
+              removeClippedSubviews
+            />
+          )}
         </View>
 
         {/* 直播列表 */}
@@ -462,7 +561,7 @@ export default function HomeScreen() {
               onPress={() => (isLoggedIn ? router.push('/settings' as any) : setShowLogin(true))}
             >
               {isLoggedIn && face ? (
-                <Image source={{ uri: face }} style={styles.userAvatar} />
+                <Image source={{ uri: face }} style={styles.userAvatar} contentFit="cover" cachePolicy="memory-disk" />
               ) : (
                 <Ionicons
                   name={isLoggedIn ? "person" : "person-outline"}
@@ -585,7 +684,7 @@ const styles = StyleSheet.create({
   },
   tabText: {
     fontSize: 15,
-    fontWeight: "450",
+    fontWeight: "400",
     color: "#999",
   },
   tabTextActive: {
@@ -639,6 +738,28 @@ const styles = StyleSheet.create({
   },
   areaTabTextActive: {
     color: "#fff",
+    fontWeight: "600",
+  },
+  loginPrompt: {
+    flex: 1,
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 32,
+  },
+  loginPromptTxt: {
+    fontSize: 14,
+    color: "#999",
+    textAlign: "center",
+  },
+  loginBtn: {
+    backgroundColor: "#00AEEC",
+    paddingHorizontal: 28,
+    paddingVertical: 9,
+    borderRadius: 20,
+  },
+  loginBtnTxt: {
+    color: "#fff",
+    fontSize: 14,
     fontWeight: "600",
   },
 });

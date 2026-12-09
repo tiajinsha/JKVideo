@@ -1,14 +1,13 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
+import React, { useLayoutEffect } from "react";
 import {
   View,
   Text,
-  ScrollView,
   StyleSheet,
   TouchableOpacity,
-  Image,
   ActivityIndicator,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Image } from "expo-image";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useLiveDetail } from "../../hooks/useLiveDetail";
@@ -20,12 +19,11 @@ import { proxyImageUrl } from "../../utils/imageUrl";
 import { useTheme } from "../../utils/theme";
 import { useLiveStore } from "../../store/liveStore";
 
-type Tab = "intro" | "danmaku";
-
 export default function LiveDetailScreen() {
   const { roomId } = useLocalSearchParams<{ roomId: string }>();
   const router = useRouter();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const id = parseInt(roomId ?? "0", 10);
 
   // 进入详情页时立即清除小窗（useLayoutEffect 在绘制前同步执行）
@@ -35,7 +33,6 @@ export default function LiveDetailScreen() {
 
   const { room, anchor, stream, loading, error, changeQuality } =
     useLiveDetail(id);
-  const [tab, setTab] = useState<Tab>("intro");
 
   const isLive = room?.live_status === 1;
   const hlsUrl = stream?.hlsUrl ?? "";
@@ -43,37 +40,102 @@ export default function LiveDetailScreen() {
   const qualities = stream?.qualities ?? [];
   const currentQn = stream?.qn ?? 0;
 
-  const setLive = useLiveStore(s => s.setLive);
-
+  const setLive = useLiveStore((s) => s.setLive);
   const actualRoomId = room?.roomid ?? id;
   const { danmakus, giftCounts } = useLiveDanmaku(isLive ? actualRoomId : 0);
 
+  // 小窗播放：把当前直播流交给全局 LiveMiniPlayer，再返回上一页
+  const enterPip = () => {
+    if (!isLive || !hlsUrl) return;
+    setLive(id, room?.title ?? "", room?.keyframe ?? "", hlsUrl);
+    router.back();
+  };
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.card }]}>
-      {/* TopBar */}
-      <View style={[styles.topBar, { borderBottomColor: theme.border }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={24} color={theme.text} />
+    <SafeAreaView
+      style={[styles.safe, { backgroundColor: theme.card }]}
+      edges={["top", "left", "right"]}
+    >
+      {/* ── Header：返回 + 主播信息 + 点赞/关注 + 小窗 ── */}
+      <View style={[styles.header, { borderBottomColor: theme.border }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backBtn}
+          hitSlop={6}
+        >
+          <Ionicons name="chevron-back" size={26} color={theme.text} />
         </TouchableOpacity>
-        <Text style={[styles.topTitle, { color: theme.text }]} numberOfLines={1}>
-          {room?.title ?? "直播间"}
-        </Text>
-        {isLive && hlsUrl ? (
+
+        <Image
+          source={{ uri: proxyImageUrl(anchor?.face ?? "") }}
+          style={styles.avatar}
+          contentFit="cover"
+          transition={150}
+        />
+
+        <View style={styles.nameCol}>
+          <Text
+            style={[styles.anchorName, { color: theme.text }]}
+            numberOfLines={1}
+          >
+            {anchor?.uname ?? room?.title ?? "直播间"}
+          </Text>
+          <View style={styles.subRow}>
+            {isLive && <View style={styles.liveDot} />}
+            <Text
+              style={[styles.subText, { color: theme.textSub }]}
+              numberOfLines={1}
+            >
+              {isLive
+                ? `直播中 · ${formatCount(room?.online ?? 0)}人气`
+                : "未开播"}
+            </Text>
+          </View>
+        </View>
+
+        <TouchableOpacity style={styles.likeBtn} hitSlop={4} activeOpacity={0.7}>
+          <Ionicons name="heart" size={22} color="#FF6699" />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.followBtn} activeOpacity={0.85}>
+          <Text style={styles.followText}>关注</Text>
+        </TouchableOpacity>
+        {isLive && !!hlsUrl && (
           <TouchableOpacity
             style={styles.pipBtn}
-            onPress={() => {
-              setLive(id, room?.title ?? '', room?.keyframe ?? '', hlsUrl);
-              router.back();
-            }}
+            onPress={enterPip}
+            hitSlop={4}
+            activeOpacity={0.7}
           >
             <Ionicons name="browsers-outline" size={22} color={theme.text} />
           </TouchableOpacity>
-        ) : (
-          <View style={styles.pipBtn} />
         )}
       </View>
 
-      {/* Player */}
+      {/* ── 榜单筛选行 ── */}
+      <View style={[styles.filterRow, { borderBottomColor: theme.border }]}>
+        <View style={[styles.rankPill, styles.rankPillActive]}>
+          <Text style={styles.rankPillActiveText}>热门榜</Text>
+        </View>
+        <View style={[styles.rankPill, { backgroundColor: theme.inputBg }]}>
+          <Text style={[styles.rankPillText, { color: theme.textSub }]}>
+            人气榜
+          </Text>
+        </View>
+        <View style={{ flex: 1 }} />
+        <TouchableOpacity
+          style={styles.moreLive}
+          onPress={() => router.back()}
+          hitSlop={6}
+          activeOpacity={0.7}
+        >
+          <Text style={[styles.moreLiveText, { color: theme.textSub }]}>
+            更多直播
+          </Text>
+          <Ionicons name="chevron-forward" size={14} color={theme.textSub} />
+        </TouchableOpacity>
+      </View>
+
+      {/* ── 播放器 ── */}
       <LivePlayer
         hlsUrl={hlsUrl}
         flvUrl={flvUrl}
@@ -83,210 +145,128 @@ export default function LiveDetailScreen() {
         onQualityChange={changeQuality}
       />
 
-      {/* TabBar */}
-      <View style={[styles.tabBar, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
-        <TouchableOpacity
-          style={styles.tabItem}
-          onPress={() => setTab("intro")}
-        >
-          <Text style={[styles.tabLabel, { color: theme.textSub }, tab === "intro" && styles.tabActive]}>
-            简介
-          </Text>
-          {tab === "intro" && <View style={styles.tabUnderline} />}
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.tabItem}
-          onPress={() => setTab("danmaku")}
-        >
-          <Text
-            style={[styles.tabLabel, { color: theme.textSub }, tab === "danmaku" && styles.tabActive]}
-          >
-            弹幕{danmakus.length > 0 ? ` ${danmakus.length}` : ""}
-          </Text>
-          {tab === "danmaku" && <View style={styles.tabUnderline} />}
-        </TouchableOpacity>
-      </View>
-
-      {/* Content */}
+      {/* ── 弹幕列表（填充剩余空间） ── */}
       {loading ? (
         <ActivityIndicator style={styles.loader} color="#00AEEC" />
       ) : error ? (
         <Text style={styles.errorText}>{error}</Text>
       ) : (
-        <>
-          <ScrollView
-            style={[styles.scroll, tab !== "intro" && styles.hidden]}
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={styles.titleSection}>
-              <Text style={[styles.title, { color: theme.text }]}>{room?.title}</Text>
-              <View style={styles.metaRow}>
-                {isLive ? (
-                  <View style={styles.livePill}>
-                    <View style={styles.liveDot} />
-                    <Text style={styles.livePillText}>直播中</Text>
-                  </View>
-                ) : (
-                  <View style={[styles.livePill, styles.offlinePill]}>
-                    <Text style={[styles.livePillText, styles.offlinePillText]}>
-                      未开播
-                    </Text>
-                  </View>
-                )}
-                <View style={styles.onlineRow}>
-                  <Ionicons name="eye-outline" size={13} color="#999" />
-                  <Text style={styles.onlineText}>
-                    {formatCount(room?.online ?? 0)}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.areaRow}>
-                {room?.parent_area_name ? (
-                  <Text style={styles.areaTag}>{room.parent_area_name}</Text>
-                ) : null}
-                {room?.area_name ? (
-                  <Text style={styles.areaTag}>{room.area_name}</Text>
-                ) : null}
-              </View>
-            </View>
-
-            <View style={[styles.divider, { backgroundColor: theme.border }]} />
-
-            {anchor && (
-              <View style={styles.anchorRow}>
-                <Image
-                  source={{ uri: proxyImageUrl(anchor.face) }}
-                  style={styles.avatar}
-                />
-                <Text style={[styles.anchorName, { color: theme.text }]}>{anchor.uname}</Text>
-                <TouchableOpacity style={styles.followBtn}>
-                  <Text style={styles.followTxt}>+ 关注</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {!!room?.description && (
-              <View style={styles.descBox}>
-                <Text style={[styles.descText, { color: theme.text }]}>{room.description}</Text>
-              </View>
-            )}
-          </ScrollView>
-
-          <DanmakuList
-            danmakus={danmakus}
-            currentTime={999999}
-            visible
-            onToggle={() => {}}
-            style={[styles.danmakuFull, tab !== "danmaku" && styles.hidden]}
-            hideHeader
-            isLive
-            maxItems={500}
-            giftCounts={giftCounts}
-          />
-        </>
+        <DanmakuList
+          danmakus={danmakus}
+          currentTime={999999}
+          visible
+          onToggle={() => {}}
+          style={styles.danmakuFull}
+          hideHeader
+          isLive
+          maxItems={500}
+          giftCounts={giftCounts}
+        />
       )}
+
+      {/* ── 底部输入栏 ── */}
+      <View
+        style={[
+          styles.inputBar,
+          {
+            borderTopColor: theme.border,
+            paddingBottom: Math.max(insets.bottom, 8),
+          },
+        ]}
+      >
+        <TouchableOpacity
+          style={[styles.inputBox, { backgroundColor: theme.inputBg }]}
+          activeOpacity={0.7}
+        >
+          <Text style={[styles.inputPlaceholder, { color: theme.textSub }]}>
+            弹幕支持下 ~
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.inputIcon} hitSlop={4}>
+          <Ionicons name="happy-outline" size={26} color={theme.iconDefault} />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.inputIcon} hitSlop={4}>
+          <Ionicons name="rose" size={24} color="#FF6699" />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.inputIcon} hitSlop={4}>
+          <Ionicons name="gift" size={24} color="#FF6699" />
+        </TouchableOpacity>
+      </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  topBar: {
+
+  // Header
+  header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  backBtn: { padding: 4 },
-  pipBtn: { padding: 4, width: 32, alignItems: 'center' },
-  topTitle: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: "600",
-    marginLeft: 4,
+  backBtn: { marginRight: 4 },
+  avatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    marginRight: 8,
+    backgroundColor: "#eee",
   },
-  loader: { marginVertical: 30 },
-  errorText: { textAlign: "center", color: "#f00", padding: 20 },
-  tabBar: {
-    flexDirection: "row",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  tabItem: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    alignItems: "center",
-    position: "relative",
-  },
-  tabLabel: { fontSize: 14, fontWeight: "500" },
-  tabActive: { color: "#00AEEC", fontWeight: "700" },
-  tabUnderline: {
-    position: "absolute",
-    bottom: 0,
-    width: 24,
-    height: 2,
-    backgroundColor: "#00AEEC",
-    borderRadius: 2,
-  },
-  scroll: { flex: 1 },
-  titleSection: { padding: 14 },
-  title: {
-    fontSize: 16,
-    fontWeight: "600",
-    lineHeight: 22,
-    marginBottom: 8,
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 8,
-  },
-  livePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#fff0f0",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
-    gap: 4,
-  },
-  offlinePill: { backgroundColor: "#f5f5f5" },
-  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#f00" },
-  livePillText: { fontSize: 12, color: "#f00", fontWeight: "600" },
-  offlinePillText: { color: "#999" },
-  onlineRow: { flexDirection: "row", alignItems: "center", gap: 3 },
-  onlineText: { fontSize: 12, color: "#999" },
-  areaRow: { flexDirection: "row", gap: 6 },
-  areaTag: {
-    fontSize: 11,
-    color: "#00AEEC",
-    backgroundColor: "#e8f7fd",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    marginHorizontal: 14,
-  },
-  anchorRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  avatar: { width: 40, height: 40, borderRadius: 20, marginRight: 10 },
-  anchorName: { flex: 1, fontSize: 14, fontWeight: "500" },
+  nameCol: { flex: 1, justifyContent: "center" },
+  anchorName: { fontSize: 15, fontWeight: "700" },
+  subRow: { flexDirection: "row", alignItems: "center", marginTop: 2, gap: 4 },
+  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#FF6699" },
+  subText: { fontSize: 11 },
+  likeBtn: { paddingHorizontal: 6, paddingVertical: 4 },
   followBtn: {
-    backgroundColor: "#00AEEC",
+    backgroundColor: "#FFB133",
     paddingHorizontal: 14,
     paddingVertical: 5,
     borderRadius: 14,
+    marginLeft: 2,
   },
-  followTxt: { color: "#fff", fontSize: 12, fontWeight: "600" },
-  descBox: { padding: 14, paddingTop: 4 },
-  descText: { fontSize: 14, lineHeight: 22 },
+  followText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  pipBtn: { paddingHorizontal: 6, paddingVertical: 4, marginLeft: 4 },
+
+  // 榜单筛选行
+  filterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  rankPill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14 },
+  rankPillActive: { backgroundColor: "#FFF0F5" },
+  rankPillActiveText: { fontSize: 12, color: "#FF6699", fontWeight: "600" },
+  rankPillText: { fontSize: 12, fontWeight: "500" },
+  moreLive: { flexDirection: "row", alignItems: "center", gap: 2 },
+  moreLiveText: { fontSize: 12 },
+
+  loader: { marginVertical: 30 },
+  errorText: { textAlign: "center", color: "#f00", padding: 20 },
   danmakuFull: { flex: 1 },
-  hidden: { display: "none" },
+
+  // 底部输入栏
+  inputBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  inputBox: {
+    flex: 1,
+    height: 38,
+    borderRadius: 19,
+    justifyContent: "center",
+    paddingHorizontal: 16,
+  },
+  inputPlaceholder: { fontSize: 13 },
+  inputIcon: { padding: 2 },
 });

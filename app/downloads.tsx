@@ -17,6 +17,7 @@ import Video from 'react-native-video';
 let ScreenOrientation: typeof import('expo-screen-orientation') | null = null;
 try { ScreenOrientation = require('expo-screen-orientation'); } catch {}
 import { useDownloadStore, DownloadTask } from '../store/downloadStore';
+import { deleteDownload } from '../hooks/useDownload';
 import { LanShareModal } from '../components/LanShareModal';
 import { proxyImageUrl } from '../utils/imageUrl';
 import { useTheme } from '../utils/theme';
@@ -31,7 +32,7 @@ function formatFileSize(bytes?: number): string {
 export default function DownloadsScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { tasks, loadFromStorage, removeTask } = useDownloadStore();
+  const { tasks, loadFromStorage } = useDownloadStore();
   const [playingUri, setPlayingUri] = useState<string | null>(null);
   const [playingTitle, setPlayingTitle] = useState('');
   const [shareTask, setShareTask] = useState<(DownloadTask & { key: string }) | null>(null);
@@ -54,7 +55,9 @@ export default function DownloadsScreen() {
       isDownloading ? '确定取消该下载任务？' : '确定删除该文件？删除后不可恢复。',
       [
         { text: '取消', style: 'cancel' },
-        { text: isDownloading ? '取消下载' : '删除', style: 'destructive', onPress: () => removeTask(key) },
+        { text: isDownloading ? '取消下载' : '删除', style: 'destructive', onPress: () => {
+          deleteDownload(key).catch(() => Alert.alert('操作失败', '无法取消下载或删除文件，请重试。'));
+        } },
       ],
     );
   }
